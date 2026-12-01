@@ -125,6 +125,14 @@ Enabled by default (`add_ha_fw_rules = true`). Set to `false` to manage these ru
 
 - **Sync rule:** Allows member communication on TCP 256/263 and UDP 8116.
 
+## Cluster Public IP Attachments
+
+The HA daemon attaches the primary and secondary cluster public IP addresses to
+the members' first network interface (`nic0`) and moves them during failover.
+Terraform ignores changes to `nic0.access_config` so subsequent applies preserve
+these runtime-managed attachments. Other network interface settings and the
+management interface's public IP remain managed by Terraform.
+
 ## Internal Networks
 The cluster members will each have a network interface in each internal network and create high priority routes that will route all outgoing traffic to the cluster member that is currently active.
 <br>Using internal networks depends on the variable num_internal_networks, by selecting a number in range 1 - 6 that represents the number of internal networks:
