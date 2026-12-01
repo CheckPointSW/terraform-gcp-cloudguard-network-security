@@ -12,6 +12,11 @@ resource "google_compute_instance" "cluster_member" {
   machine_type = var.machine_type
   can_ip_forward = true
 
+  lifecycle {
+    # The HA daemon manages the cluster public IP attachments on nic0.
+    ignore_changes = [network_interface[0].access_config]
+  }
+
   boot_disk {
     kms_key_self_link = var.boot_disk_kms_key
     auto_delete = true
