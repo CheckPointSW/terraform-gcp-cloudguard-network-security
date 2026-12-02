@@ -1,4 +1,6 @@
 locals{
+    # Preserve the previous omitted labels argument when the feature is unused.
+    resource_labels = length(var.labels) == 0 ? null : var.labels
     mgmt_nic_condition = var.management_nic == "Ephemeral Public IP (eth0)" ? true : false
     mgmt_nic_ip_address_condition = local.mgmt_nic_condition ? "x-chkp-ip-address--public" : "x-chkp-ip-address--private"
     mgmt_nic_interface_condition = "x-chkp-management-interface--eth0"
@@ -16,6 +18,16 @@ resource "random_string" "generated_password" {
   length = 12
   special = false
 }
+resource "random_password" "sensitive_generated_password" {
+  count = var.generate_password && var.use_sensitive_password_generator ? 1 : 0
+  length = 12
+  special = false
+
+  lifecycle {
+    # Password imports set special=true; keep the imported value during migration.
+    ignore_changes = [special]
+  }
+}
 resource "random_string" "random_string" {
   length = 5
   special = false
@@ -23,9 +35,17 @@ resource "random_string" "random_string" {
   keepers = {}
 }
 resource "google_compute_instance_template" "instance_template" {
-  name = "${var.prefix}-tmplt-${random_string.random_string.result}"
+  labels = local.resource_labels
+  # Each immutable-template replacement needs a new name while the MIG uses the old one.
+  name_prefix = substr("${var.prefix}-tmplt-", 0, 37)
   machine_type = var.machine_type
   can_ip_forward = true
+
+  lifecycle {
+    create_before_destroy = true
+    # Keep existing fixed-name templates until a real configuration change requires replacement.
+    ignore_changes = [name_prefix]
+  }
 
 
   disk {
@@ -75,14 +95,14 @@ resource "google_compute_instance_template" "instance_template" {
 
   service_account {
     email = "default"
-    scopes = [
+    scopes = concat(var.enable_cloud_platform_scope ? ["https://www.googleapis.com/auth/cloud-platform"] : [], [
       "https://www.googleapis.com/auth/devstorage.read_only",
       "https://www.googleapis.com/auth/logging.write",
       "https://www.googleapis.com/auth/monitoring.write",
       "https://www.googleapis.com/auth/pubsub",
       "https://www.googleapis.com/auth/service.management.readonly",
       "https://www.googleapis.com/auth/servicecontrol",
-      "https://www.googleapis.com/auth/trace.append"]
+      "https://www.googleapis.com/auth/trace.append"])
   }
   tags = [
     format("x-chkp-management--%s", var.management_name),
@@ -94,14 +114,17 @@ resource "google_compute_instance_template" "instance_template" {
     "x-chkp-ip-version--ipv4-only"
     ]
 
-  metadata = local.admin_SSH_key_condition ? {
+  metadata = merge(local.admin_SSH_key_condition ? {
     serial-port-enable = "true"
     instanceSSHKey = var.admin_SSH_key
     adminPasswordSourceMetadata = var.generate_password ?random_string.generated_password.result : ""
   } : {
     serial-port-enable = "true"
     adminPasswordSourceMetadata = var.generate_password?random_string.generated_password.result : ""
-  }
+  }, {
+    for password in random_password.sensitive_generated_password :
+    "adminPasswordSourceMetadata" => sensitive(password.result)
+  })
 
   metadata_startup_script = templatefile("${path.module}/startup-script.sh", {
     // script's arguments
@@ -162,6 +185,7 @@ resource "google_compute_region_autoscaler" "autoscaler" {
 }
 
 module "load_balancer" {
+  enable_health_check_logging = var.enable_health_check_logging
   source = "../../common/internal-load-balancer"
   project = var.project
   prefix = var.prefix
@@ -177,6 +201,7 @@ module "load_balancer" {
 }
 
 resource "google_network_security_intercept_deployment_group" "network_security_intercept_deployment_group" {
+  labels                        = local.resource_labels
   project                       = var.project
   intercept_deployment_group_id = "${var.prefix}-intercept-deployment-group"
   location                      = "global"
@@ -184,6 +209,7 @@ resource "google_network_security_intercept_deployment_group" "network_security_
 }
 
 resource "google_network_security_intercept_deployment" "network_security_intercept_deployment" {
+  labels                     = local.resource_labels
   for_each                   = toset(var.intercept_deployment_zones)
   intercept_deployment_id    = "${var.prefix}-intercept-deployment-${each.key}"
   location                   = each.key
