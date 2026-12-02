@@ -106,6 +106,20 @@ data "google_compute_zones" "available_zones" {
   region = var.region
 }
 
+# Keep available_zones unfiltered: explicit-zone validation checks regional membership.
+data "google_compute_zones" "up_zones" {
+  count  = var.intercept_all_zones ? 1 : 0
+  region = var.region
+  status = "UP"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.names) > 0
+      error_message = "The selected region has no UP zones available for interception."
+    }
+  }
+}
+
 variable "intercept_all_zones" {
   type = bool
   description = "Deploy the network security intercept across all UP zones in the region. When false, scope intercept to intercept_deployment_zones. In all-zones mode the zone set is resolved at apply time; a zone added to the region after the last apply is intercepted on the next 'terraform apply'."
@@ -291,4 +305,69 @@ variable "post_install_script_timeout" {
     condition     = var.post_install_script_timeout >= 1 && var.post_install_script_timeout <= 86400 && floor(var.post_install_script_timeout) == var.post_install_script_timeout
     error_message = "post_install_script_timeout must be a whole number between 1 and 86400 seconds."
   }
+}
+
+variable "consumer_service_account_emails" {
+  description = "Consumer service-account emails granted roles/networksecurity.interceptDeploymentExternalUser on this project. An empty list creates no grants."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for email in var.consumer_service_account_emails : can(regex(
+        "^([a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z0-9-]+\\.iam|[0-9]+-compute@developer|[a-z][a-z0-9-]{4,28}[a-z0-9]@appspot)\\.gserviceaccount\\.com$",
+        email
+      ))
+    ])
+    error_message = "Each consumer must be a non-empty Google service-account email (user-managed, default Compute, or default App Engine)."
+  }
+}
+
+variable "labels" {
+  description = "Resource labels for gateway VMs and NSI intercept resources. Labels are separate from the module's provisioning and firewall network tags."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition = length(var.labels) <= 64 && alltrue([
+      for key, value in var.labels : try(
+        length(key) >= 1 && length(key) <= 63 && key == lower(key) &&
+        can(regex("^[\\p{L}][\\p{L}\\p{N}_-]*$", key)) &&
+        length(value) <= 63 && value == lower(value) &&
+        can(regex("^[\\p{L}\\p{N}_-]*$", value)),
+        false
+      )
+    ])
+    error_message = "Supply at most 64 labels: keys must start with a lowercase letter and contain 1-63 characters; values may be empty and contain at most 63 characters. Use lowercase letters, numbers, underscores or hyphens."
+  }
+}
+
+variable "enable_iap_ssh_restriction" {
+  description = "Restrict IPv4 SSH for all VMs tagged checkpoint-gateway in the selected management VPC to Google IAP, using allow priority 800 and deny priority 900. IAP access permissions must be configured separately."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "enable_health_check_logging" {
+  description = "Enable load-balancer backend health transition logs in Cloud Logging. Health checks remain enabled when false."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "enable_cloud_platform_scope" {
+  description = "Add the cloud-platform OAuth scope to gateway VMs using the default Compute service account. Existing IAM permissions still control API access."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "use_sensitive_password_generator" {
+  description = "Use random_password for generated administrator passwords. False preserves the existing IaaS generator and password. Enabling this on an existing deployment requires password migration to avoid rotation."
+  type        = bool
+  default     = false
+  nullable    = false
 }

@@ -598,12 +598,10 @@ Enabling or changing the key requires new boot disks. Keep the key available for
 
 For existing deployments, back up required gateway-local data and use a maintenance window with an opportunistic MIG update policy:
 
-1. Copy the current instance template, changing only the copy's name, and point the MIG to this temporary template.
-2. Set `boot_disk_kms_key`, review `terraform plan`, and apply. Terraform replaces the original template under the same name and points the MIG back to it.
-3. [Recreate gateways](https://cloud.google.com/sdk/gcloud/reference/compute/instance-groups/managed/recreate-instances) in controlled batches. Allow connection draining and initial configuration to finish, then verify provisioning, traffic health, and the configured key on each new boot disk.
-4. Delete the temporary template once all gateways have migrated.
+1. Set `boot_disk_kms_key`, review `terraform plan`, and apply. Terraform creates a uniquely named replacement template, switches the existing MIG to it, then deletes the previous template.
+2. [Recreate gateways](https://cloud.google.com/sdk/gcloud/reference/compute/instance-groups/managed/recreate-instances) in controlled batches. Allow connection draining and initial configuration to finish, then verify provisioning, traffic health, and the configured key on each new boot disk.
 
-Existing disks are not re-encrypted. Recreation creates new boot disks and can interrupt active connections; the MIG and original template names are preserved.
+Existing disks are not re-encrypted. Recreation creates new boot disks and can interrupt active connections; the MIG name is preserved and the template name changes.
 
 ## Module's variables:
 | Name          | Description                                                                                                                                                                                                                                                                                                                                                           | Type          | Allowed values | Default       | Required      |
@@ -648,6 +646,12 @@ Existing disks are not re-encrypted. Recreation creates new boot disks and can i
 | enable_monitoring | Enable Stackdriver monitoring                                                                                                                                                                                                                                                                                                                                         | bool | true <br/> false | false | no |
 | nic_type | NIC type for network interfaces. Auto-detects based on OS version: GVNIC for R82.20+, VIRTIO_NET for older. Set to 'VIRTIO_NET' to force VirtIO. | string | "GVNIC";<br/>"VIRTIO_NET"; | "" | no |
 | connection_draining_timeout | The time, in seconds, that the load balancer waits for active connections to complete before fully removing an instance from the backend group.                                                                                                                                                                                                                                                     | number | N/A | 300 | no |
+| consumer_service_account_emails | Consumer identities granted the project-scoped `roles/networksecurity.interceptDeploymentExternalUser` role. One additive membership per distinct email. | list(string) | Valid Google service-account emails | `[]` | no |
+| labels | Labels applied to gateway instance templates/VMs, intercept deployment groups and intercept deployments. Separate from network tags. | map(string) | Valid GCP labels | `{}` | no |
+| enable_iap_ssh_restriction | Create an IPv4 SSH allow from IAP at priority 800 and deny other IPv4 SSH sources at priority 900 for all VMs tagged `checkpoint-gateway` in the selected management VPC. | bool | true / false | `false` | no |
+| enable_health_check_logging | Enable backend health transition logs in Cloud Logging. Health checks still run when disabled. | bool | true / false | `false` | no |
+| enable_cloud_platform_scope | Add the cloud-platform OAuth scope to gateway VMs. API access also requires existing IAM permissions on the default Compute service account. | bool | true / false | `false` | no |
+| use_sensitive_password_generator | Use a separate sensitive generator when generate_password is true. False preserves the original generator and password; existing deployments must migrate before opting in to retain their password. | bool | true / false | `false` | no |
 | ip_stack_type | The stack type for this deployment. Use IPV4_ONLY for IPv4 only, or IPV4_IPV6 for dual-stack (IPv4 + IPv6). | string | IPV4_ONLY / IPV4_IPV6 | "IPV4_ONLY" | no |
 
 ## Outputs
@@ -723,3 +727,94 @@ Encoded script budget: **200 KiB**, including the wrapper and encoding overhead.
 ```hcl
 post_install_script_paths = ["scripts/setup.sh", "/opt/scripts/configure.sh", "~/scripts/finalize.sh"]
 ```
+
+Prepare local script files **before** `terraform plan` and keep them available through `terraform apply`,
+including when applying a saved plan.
+
+## Gateway VM service account and permissions
+
+Gateways use the project's **default Compute Engine service account**
+(`PROJECT_NUMBER-compute@developer.gserviceaccount.com`). Gateway software and post-install scripts
+use this identity to call Google APIs, such as downloading files from Cloud Storage or sending logs
+and metrics. It is separate from the identity running Terraform and from consumer service accounts.
+
+By default, the VM has these OAuth scopes: `devstorage.read_only`, `logging.write`, `monitoring.write`,
+`pubsub`, `service.management.readonly`, `servicecontrol` and `trace.append`.
+Set `enable_cloud_platform_scope = true` to add the broader `cloud-platform` scope when needed.
+**Scopes do not grant IAM permissions:** the module does not grant runtime IAM roles to this account.
+Access depends on its existing IAM grants; for example, reading private script files requires bucket
+access such as `roles/storage.objectViewer`. Review those grants before enabling the broader scope,
+which makes existing permissions usable across Google Cloud APIs. See
+[Google's scopes and IAM guidance](https://cloud.google.com/compute/docs/access/service-accounts#scopes).
+
+## Optional settings
+
+The following settings can be added directly to your existing module call. Their defaults preserve
+existing behavior; see the input table above for types and defaults.
+
+### Consumer service accounts
+
+```hcl
+consumer_service_account_emails = [
+  "consumer-a@customer-project.iam.gserviceaccount.com",
+  "consumer-b@customer-project.iam.gserviceaccount.com",
+]
+```
+
+Each distinct email receives `roles/networksecurity.interceptDeploymentExternalUser` across the
+**deployment project**, covering all its intercept deployment groups. Accounts must already exist,
+and emails must be known at plan time. Terraform needs project IAM get/set permissions to manage
+these additive grants. Keep each project/role/email membership under one Terraform owner across
+module calls and states; otherwise, removing one deployment can revoke another's access.
+
+### Labels
+
+```hcl
+labels = {
+  application = "inspection"
+  environment = "staging"
+}
+```
+
+Labels apply to gateway instance templates, new gateway VMs, intercept deployment groups and
+intercept deployments. They remain separate from network tags. Use valid GCP labels; provider
+default labels also count toward the 64-label limit. Existing VMs need a rollout to receive changes.
+
+### IAP SSH restriction and health-check logging
+
+- `enable_iap_ssh_restriction = true` allows IPv4 TCP/22 from IAP (`35.235.240.0/20`, priority 800)
+  and denies other IPv4 SSH sources (priority 900). This affects **every VM tagged
+  `checkpoint-gateway` in the selected management VPC**, including other deployments sharing it.
+  Configure IAP permissions and SSH authentication separately, and check higher-priority firewall
+  policies. Other management ports retain their existing configuration.
+- `enable_health_check_logging = true` enables Google Cloud health-state transition logs.
+  It does not enable gateway monitoring scripts or traffic logs, or change health-check probes.
+
+### Sensitive generated passwords
+
+```hcl
+generate_password                = true
+use_sensitive_password_generator = true
+```
+
+This opt-in uses `random_password` and hides the active password in normal Terraform output.
+The default `false` retains the original generator and existing password. Both generators use
+cryptographic randomness and generate 12-character alphanumeric passwords; there is no password output.
+Sensitive marking does not encrypt state, saved plans or VM metadata, where the password remains
+stored. Protect access to those locations.
+
+Enabling this option on an existing deployment can rotate its password and replace its template.
+To preserve its password, first follow the [optional password migration](PASSWORD_MIGRATION.md).
+No migration is needed when leaving this option disabled.
+
+## Upgrading an existing deployment
+
+With unchanged inputs, the new options preserve existing password generation, VM scopes and
+fixed-name templates. Always review `terraform plan` before applying.
+
+Changes to labels, images, scopes, disks or startup scripts can replace the immutable instance
+template. Terraform creates a uniquely named replacement, switches the existing managed instance
+group (MIG) to it, then deletes the old template. The MIG is retained. Existing gateway VMs require
+a separately controlled rollout to receive the new configuration; this module does not configure
+a proactive MIG update policy. After rollout, verify management registration, policy installation,
+load-balancer health and traffic.

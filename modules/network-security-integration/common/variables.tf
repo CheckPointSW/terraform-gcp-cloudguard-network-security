@@ -1,6 +1,34 @@
 # Check Point CloudGuard IaaS Autoscaling - Terraform Template
 
 # --- Google Provider ---
+variable "labels" {
+  description = "Labels supplied by the public NSI module for gateway and intercept resources."
+  type        = map(string)
+  default     = {}
+  nullable    = false
+}
+
+variable "enable_health_check_logging" {
+  description = "Forward backend health transition logging to the load-balancer helper."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "enable_cloud_platform_scope" {
+  description = "Add the cloud-platform OAuth scope to the gateway service account's existing scopes."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "use_sensitive_password_generator" {
+  description = "Use the optional sensitive password generator when generate_password is true."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "project" {
   type = string
   description = "Personal project id. The project indicates the default GCP project all of your resources will be created in."

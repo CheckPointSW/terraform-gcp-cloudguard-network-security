@@ -126,6 +126,10 @@ module "security_network_allow_tcp_8117_hc_ranges_firewall" {
 }
 
 module "network-security-integration" {
+  labels                           = var.labels
+  enable_health_check_logging      = var.enable_health_check_logging
+  enable_cloud_platform_scope      = var.enable_cloud_platform_scope
+  use_sensitive_password_generator = var.use_sensitive_password_generator
   post_install_scripts_write_files = module.post_install_scripts.write_files
   post_install_scripts_runcmd      = module.post_install_scripts.runcmd
   boot_disk_kms_key = local.boot_disk_kms_key
