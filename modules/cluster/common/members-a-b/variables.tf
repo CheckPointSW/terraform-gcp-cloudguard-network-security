@@ -45,7 +45,7 @@ variable "disk_type" {
 
 variable "image_name" {
   type = string
-  description = "The High Availability (cluster) image name (e.g. check-point-r8210-gw-byol-cluster-467-991002340-v20261124). You can choose the desired cluster image value from: https://github.com/CheckPointSW/CloudGuardIaaS/blob/master/gcp/deployment-packages/ha-byol/images.py"
+  description = "The High Availability (cluster) image name (e.g. check-point-r8210-gw-byol-cluster-467-991002379-v20261217-j54). You can choose the desired cluster image value from: https://github.com/CheckPointSW/CloudGuardIaaS/blob/master/gcp/deployment-packages/ha-byol/images.py"
 }
 
 variable "os_version" {

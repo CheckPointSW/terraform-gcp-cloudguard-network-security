@@ -20,7 +20,7 @@ variable "prefix" {
 variable "source_image" {
   type        = string
   description = "The image name for the disk for the VM instance."
-  default     = "projects/checkpoint-public/global/images/check-point-r8210-gw-byol-single-467-991002340-v20261124"
+  default     = "projects/checkpoint-public/global/images/check-point-r8210-gw-byol-single-467-991002379-v20261217-j54"
 }
 
 variable "os_version" {
