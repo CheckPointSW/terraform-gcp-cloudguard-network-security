@@ -32,8 +32,22 @@ This example deploys intercept instances in both `us-central1-a` and `us-central
 intercept_all_zones = true
 ```
 
-> **Note (all-zones mode).** With `intercept_all_zones = true`, the intercepted zones are resolved at `terraform apply` time. A zone added to the region after the last apply is intercepted on the next `terraform apply`, which reconciles the intercept deployments to the region's current zone set.
+> **Note (all-zones mode).** With `intercept_all_zones = true`, Terraform plans interception in every UP zone.
 
+### Regional MIG placement
+
+New regional MIGs are configured for every zone in the region, including zones that are DOWN. Autoscaling minimum and maximum gateway counts apply to the entire group. A minimum of two is valid in a four-zone region, so some zones can have no running gateways. Placement also depends on quota and capacity.
+
+Immediate coverage in all surviving zones after a single-zone failure requires a healthy, policy-ready gateway in each zone beforehand and enough capacity across the surviving gateways to carry the traffic.
+
+### Migrate an existing regional MIG
+
+Compute Engine fixes the [MIG zone list](https://cloud.google.com/compute/docs/instance-groups/regional-migs#updating_a_regional_mig) at creation. Terraform preserves that list for existing MIGs when you upgrade the module or Google adds a zone. Use a staged cutover to expand an existing MIG's zone coverage.
+
+Use separate Terraform configuration to create a replacement MIG while the original serves traffic.
+
+1. **Update the existing load balancer to use the replacement MIG.** Verify replacement gateway health and installed policy. If ownership of the existing internal load balancer's backend service changes, complete the Terraform state handoff before switching. In the configuration that will manage the backend service after cutover, set it to reference the replacement MIG. Verify that the cutover plan updates the backend service in place. Schedule a maintenance window because [detaching a backend group](https://docs.cloud.google.com/load-balancing/docs/enabling-connection-draining) can interrupt active sessions.
+2. **Retire the original MIG.** Keep it available for rollback until you verify traffic through the replacement and the rollback window ends. Confirm that the cleanup plan removes only the old fleet resources and that the backend stays attached to the replacement MIG. If a separate configuration manages the backend service, check that configuration's plan too.
 
 ## Before you begin
 1. Create a project in the [Google Cloud Console](https://console.cloud.google.com/) and set up billing on that project.
@@ -75,8 +89,10 @@ compute.networks.setFirewallPolicy
 compute.networks.use
 compute.regionBackendServices.create
 compute.regionBackendServices.delete
+compute.regionBackendServices.update
 compute.regionBackendServices.use
 compute.regionBackendServices.get
+compute.regions.list
 compute.subnetworks.create
 compute.subnetworks.delete
 compute.zones.list
@@ -621,8 +637,8 @@ Existing disks are not re-encrypted. Recreation creates new boot disks and can i
 | post_install_script_paths | Local script paths. | list(string) | Local paths | `[]` | No |
 | post_install_script_timeout | Maximum runtime per script in seconds (1-86400). | number | 1-86400 | `300` | No |
 | allow_upload_download | Automatically download Blade Contracts and other important data. Improve product experience by sending data to Check Point.                                                                                                                                                                                                                                            | bool | true/false | true | no |
-| region  | GCP region, the gateways will be randomly deployed in zones within the provided region                                                                                                                                                                                                                                                                                   | string  | N/A | "us-central1"  | no |
-| intercept_all_zones | Deploy the **intercept deployment** across all UP zones in the region. When `false`, scope to `intercept_deployment_zones`. When `true`, `intercept_deployment_zones` is ignored (a warning is emitted if set); zones are resolved at apply time, and a newly added region zone is intercepted on the next `terraform apply`.                                                                                                                                                          | bool | true <br/> false | false | no |
+| region | GCP region. New regional MIGs are configured for every zone in this region. Existing MIGs retain their configured zones. | string | N/A | "us-central1" | no |
+| intercept_all_zones | Intercept all UP zones when `true`, or only `intercept_deployment_zones` when `false`. Terraform warns if an explicit zone list is supplied with `true`. | bool | true <br/> false | false | no |
 | intercept_deployment_zones | The zones where the **intercept deployment** will be deployed. Ensure the VMs in the service VPC are created in these zones. Required (at least one zone) when `intercept_all_zones` is `false`; ignored when `true`.                                                                                                                                            | list(string)  | N/A | [] | Conditional (when `intercept_all_zones = false`) |
 | mgmt_network_name | The network determines what network traffic the instance can access.                                                                                                                                                                                                                                                                                                  | string | N/A | N/A | yes |
 | mgmt_subnetwork_name | Assigns the instance an IPv4 address from the subnetworkâ€™s range. Instances in different subnetworks can communicate using their internal IP addresses as long as they belong to the same network.                                                                                                                                                             | string | N/A | N/A | yes |

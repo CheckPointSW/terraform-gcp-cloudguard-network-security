@@ -160,6 +160,7 @@ resource "google_compute_instance_template" "instance_template" {
   })
 }
 resource "google_compute_region_instance_group_manager" "instance_group_manager" {
+  distribution_policy_zones = var.distribution_policy_zones
   region = var.region
   name = "${var.prefix}-igm-${random_string.random_string.result}"
   version {
@@ -167,6 +168,10 @@ resource "google_compute_region_instance_group_manager" "instance_group_manager"
     name = "${var.prefix}-tmplt"
   }
   base_instance_name = "${var.prefix}-${random_string.random_string.result}"
+
+  lifecycle {
+    ignore_changes = [distribution_policy_zones]
+  }
 }
 resource "google_compute_region_autoscaler" "autoscaler" {
   region = var.region
