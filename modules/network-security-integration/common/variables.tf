@@ -111,6 +111,16 @@ variable "region" {
   type = string
   default = "us-central1"
 }
+variable "distribution_policy_zones" {
+  type        = list(string)
+  description = "Full zone list for the regional MIG."
+  nullable    = false
+
+  validation {
+    condition     = length(var.distribution_policy_zones) > 0
+    error_message = "Regional MIG placement requires at least one zone."
+  }
+}
 variable "intercept_deployment_zones" {
   type = list(string)
   description = "The list of zones for which a network security intercept deployment will be deployed. The zones must be in the same region as the deployment."

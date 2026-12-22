@@ -152,6 +152,7 @@ module "network-security-integration" {
   allow_upload_download = var.allow_upload_download
 
   # --- Networking ---
+  distribution_policy_zones = sort(data.google_compute_zones.available_zones.names)
   region = var.region
   intercept_deployment_zones = local.effective_intercept_zones
   mgmt_network = local.create_mgmt_network_condition ? module.mgmt_network_and_subnet.new_created_network_link : module.mgmt_network_and_subnet.existing_network_link
